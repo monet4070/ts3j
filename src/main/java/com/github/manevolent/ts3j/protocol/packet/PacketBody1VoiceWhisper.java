@@ -1,3 +1,4 @@
+// Modified by TS3 Mobile to accept empty whisper end markers with the trailer flag.
 package com.github.manevolent.ts3j.protocol.packet;
 
 import com.github.manevolent.ts3j.enums.CodecType;
@@ -49,9 +50,6 @@ public class PacketBody1VoiceWhisper extends PacketBody {
         int padding = 0;
         boolean compressed = header.getPacketFlag(HeaderFlag.COMPRESSED);
 
-        if (compressed)
-            padding ++;
-
         packetId = buffer.getShort() & 0xFFFF;
 
         if (getRole() == ProtocolRole.SERVER)
@@ -70,6 +68,9 @@ public class PacketBody1VoiceWhisper extends PacketBody {
         }
 
         target.read(buffer);
+
+        if (compressed && buffer.remaining() > 0)
+            padding ++;
 
         codecData = new byte[buffer.remaining() - padding];
         buffer.get(codecData);

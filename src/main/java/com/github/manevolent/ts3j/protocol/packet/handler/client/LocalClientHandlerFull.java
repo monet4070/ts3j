@@ -1,3 +1,4 @@
+// Modified by TS3 Mobile to dispatch legacy Opus segments before invoking the voice listener.
 package com.github.manevolent.ts3j.protocol.packet.handler.client;
 
 import com.github.manevolent.ts3j.command.CommandProcessException;
@@ -57,7 +58,7 @@ public abstract class LocalClientHandlerFull extends LocalClientHandler {
 
             case VOICE:
                 Consumer<PacketBody0Voice> handler = getClient().getVoiceHandler();
-                if (handler != null) handler.accept((PacketBody0Voice)packet.getBody());
+                if (handler != null) LegacyOpusVoice.dispatch(packet, handler);
                 break;
             case VOICE_WHISPER:
                 Consumer<PacketBody1VoiceWhisper> whisperConsumer = getClient().getWhisperHandler();

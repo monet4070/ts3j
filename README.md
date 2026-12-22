@@ -1,5 +1,45 @@
 # ts3j
 
+## TS3 Mobile maintained release
+
+[ts3mobile-1-voice.3](https://github.com/monet4070/ts3j/releases/tag/ts3mobile-1-voice.3)
+is based on the unchanged `ts3mobile-1` tag. Download the JAR, POM and
+`SHA256SUMS` from the release into an empty directory. Verify and install locally
+with JDK 17 and Maven.
+
+```sh
+shasum -a 256 -c SHA256SUMS
+mvn install:install-file -Dfile=ts3j-ts3mobile-1-voice.3.jar -DpomFile=ts3j-ts3mobile-1-voice.3.pom
+```
+
+Use `com.github.monet4070:ts3j:ts3mobile-1-voice.3` as the dependency.
+The Java packages remain under `com.github.manevolent.ts3j`. The original
+upstream project notes follow this section.
+
+The reader accepts the legacy voice and whisper flags, handles empty end markers,
+checks plaintext session markers and keeps separate packet counters for voice and
+whisper. The plaintext marker cannot establish payload integrity. Encrypted
+generation changes require successful authentication and a parsed body.
+
+For [TS3 Mobile issue 36](https://github.com/monet4070/ts3-mobile/issues/36),
+the client voice listener receives one callback per recognized Opus segment.
+The legacy server VOICE layout uses flag `0x10`, an initial count of 2–4 and
+equal-width mono 20 ms Opus segments with identical code-0 TOCs. The first
+segment uses the incoming voice sequence. Subsequent sequences wrap at 65,536.
+The single-frame prefix fallback preserves valid CELT VBR pairs. Music, whispers,
+outgoing packets and unrecognized ordinary frames keep their existing callback path.
+
+`readPacket()` still returns the original body once per datagram. Consumers using
+`setVoiceHandler` should remove their own legacy prefix or bundle handling. The
+layout is inferred from synthetic SDK fixtures. An artificially prefixed single
+frame can match the same shape. Official Android 3.1.9 device confirmation is pending.
+
+Run the isolated synthetic and loopback regressions from this checkout with
+`mvn -Dtest=VoicePacketTest,VoicePacketCompatTest,LegacyOpusVoiceTest test`.
+These tests require no live TeamSpeak server or account.
+
+## Original upstream notes
+
 TS3J is an open-source implementation of the reverse-engineered Teamspeak3 full server/client protocol, as an adaptation of Splamy's C# TS3Client source code.  You can find that here: https://github.com/Splamy/TS3AudioBot/.
 
 A standalone proof-of-concept was created to wrap ts3j: https://github.com/Manevolent/ts3j-musicbot
@@ -20,7 +60,7 @@ TS3j has gotten a decent amount of attention for helping Java developers directl
 If you made a project with TS3j on GitHub and would like to help people find it, feel free to let me know/open an issue and I'll add it here for you.
 
 
-# Maven
+# Upstream snapshot (separate from the maintained release)
 
 If you want the latest `-SNAPSHOT`:
 

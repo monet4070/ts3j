@@ -1,3 +1,4 @@
+// Modified by TS3 Mobile to validate voice packets and track voice and whisper independently.
 package com.github.manevolent.ts3j.protocol.socket.client;
 
 import com.github.manevolent.ts3j.command.*;
@@ -5,6 +6,7 @@ import com.github.manevolent.ts3j.identity.Identity;
 import com.github.manevolent.ts3j.protocol.NetworkPacket;
 import com.github.manevolent.ts3j.protocol.Packet;
 import com.github.manevolent.ts3j.protocol.PacketKind;
+import com.github.manevolent.ts3j.protocol.ProtocolRole;
 import com.github.manevolent.ts3j.protocol.SocketRole;
 import com.github.manevolent.ts3j.protocol.client.ClientConnectionState;
 import com.github.manevolent.ts3j.protocol.header.ClientPacketHeader;
@@ -122,7 +124,8 @@ public abstract class AbstractTeamspeakClientSocket
                 remoteSendCounter.put(bodyType, new RemoteCounterZero());
             } else {
                 localSendCounter.put(bodyType, new LocalCounterFull(65536, true));
-                remoteSendCounter.put(bodyType, new RemoteCounterFull(65536, 100));
+                boolean voice = bodyType == PacketBodyType.VOICE || bodyType == PacketBodyType.VOICE_WHISPER;
+                remoteSendCounter.put(bodyType, voice ? new VoicePacketCounter() : new RemoteCounterFull(65536, 100));
             }
 
             sendLocks.put(bodyType, new Object());
@@ -514,15 +517,16 @@ public abstract class AbstractTeamspeakClientSocket
         }
     }
 
-    private Packet readPacketIntl(NetworkPacket networkPacket) throws IOException {
+    private Packet readPacketIntl(NetworkPacket networkPacket, RemoteCounter counter) throws IOException {
         if (networkPacket.getHeader() == null) throw new NullPointerException("header");
 
         Packet packet = new Packet(networkPacket.getHeader().getRole());
         packet.setHeader(networkPacket.getHeader());
 
+        boolean isVoice = counter instanceof VoicePacketCounter;
         boolean fragment = networkPacket.getHeader().getPacketFlag(HeaderFlag.FRAGMENTED);
 
-        if (fragment && !networkPacket.getHeader().getType().isSplittable())
+        if (fragment && !isVoice && !networkPacket.getHeader().getType().isSplittable())
             throw new IllegalArgumentException(
                     networkPacket.getHeader().getType() +
                     "packet is fragment, but not splittable"
@@ -536,6 +540,11 @@ public abstract class AbstractTeamspeakClientSocket
                     " is unencrypted, but must be encrypted"
             );
 
+        // Plain voice carries a session marker, not an authentication tag. Check
+        // it before exposing the payload or using its sequence as a recovery hint.
+        if (isVoice && !encrypted && !Arrays.equals(packet.getHeader().getMac(), getTransformation().getFakeMac()))
+            throw new IllegalArgumentException("voice session marker mismatch");
+
         ByteBuffer packetBuffer = networkPacket.getBuffer();
 
         // Decrypt
@@ -545,15 +554,13 @@ public abstract class AbstractTeamspeakClientSocket
 
             PacketTransformation transformation = getTransformation();
 
+            PacketHeader header = networkPacket.getHeader();
+            int dataLen = networkPacket.getDatagram().getLength() - header.getSize();
             try {
-                packetBuffer = ByteBuffer.wrap(
-                        transformation.decrypt(
-                                networkPacket.getHeader(),
-                                packetBuffer,
-                                networkPacket.getDatagram().getLength() -
-                                        networkPacket.getHeader().getSize()
-                        )
-                ).order(ByteOrder.BIG_ENDIAN);
+                byte[] plaintext = isVoice
+                        ? ((VoicePacketCounter) counter).decrypt(transformation, header, packetBuffer, dataLen)
+                        : transformation.decrypt(header, packetBuffer, dataLen);
+                packetBuffer = ByteBuffer.wrap(plaintext).order(ByteOrder.BIG_ENDIAN);
             } catch (InvalidCipherTextException e) {
                 throw new IOException(
                         "failed to decrypt " + networkPacket.getHeader().getType().name()
@@ -577,8 +584,16 @@ public abstract class AbstractTeamspeakClientSocket
                 packet.setBody(new PacketBodyCompressed(networkPacket.getHeader().getType(), getRole().getIn()));
         }
 
-        // Read raw packet body
+        if (isVoice) {
+            // The client-to-server header already carries the sender ID.
+            int minimum = packet.getRole() == ProtocolRole.SERVER ? 5 : 3;
+            if (packetBuffer.remaining() < minimum)
+                throw new IllegalArgumentException("voice body too short");
+        }
+
         packet.readBody(packetBuffer);
+        if (isVoice)
+            ((VoicePacketCounter) counter).accept(packet.getHeader(), encrypted);
 
         // Finally, handle compressed bodies
         if (packet.getBody() instanceof PacketBodyCompressed) {
@@ -651,7 +666,7 @@ public abstract class AbstractTeamspeakClientSocket
             // Read packet (decrypt, decompress, etc)
             Packet packet;
             try {
-                packet = readPacketIntl(networkPacket);
+                packet = readPacketIntl(networkPacket, counter);
             } catch (Exception ex) {
                 exceptionHandler.accept(
                         new Exception("Problem reading " + networkPacket.getHeader().getType().name(), ex)

@@ -1,3 +1,4 @@
+// Modified by TS3 Mobile to accept empty voice end markers with the trailer flag.
 package com.github.manevolent.ts3j.protocol.packet;
 
 import com.github.manevolent.ts3j.enums.CodecType;
@@ -79,7 +80,7 @@ public class PacketBody0Voice extends PacketBody {
         int padding = 0;
         boolean compressed = header.getPacketFlag(HeaderFlag.COMPRESSED);
 
-        if (compressed)
+        if (compressed && buffer.remaining() > 0)
             padding ++;
 
         codecData = new byte[buffer.remaining() - padding];
